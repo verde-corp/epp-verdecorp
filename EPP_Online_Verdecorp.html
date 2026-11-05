@@ -2920,7 +2920,7 @@ function fillWorkerSel(bodega=''){
   sel.innerHTML='<option value="">Seleccionar trabajador...</option>';
   S.workers.forEach((w,i)=>{
     if(w.activo===false) return;
-    if(bodega && !sedeEnBodega(w.sede, bodega)) return;
+    if(bodega && !sedeEnBodega(w.sede, bodega, w.bodegas)) return;
     const o=document.createElement('option');
     o.value=i; o.textContent=`${w.nombre} (${w.cargo||'—'})`;
     sel.appendChild(o);
@@ -2937,8 +2937,10 @@ function filtrarTrabajador(){
   fillWorkerSel(b);
 }
 
-function sedeEnBodega(sede, bodega){
-  if(!sede||!bodega) return true;
+function sedeEnBodega(sede, bodega, bodegas){
+  if(!bodega) return true;
+  if(bodegas && bodegas.length>0) return bodegas.includes(bodega);
+  if(!sede) return true;
   if(bodega==='BULNES (1+3)') return sede.startsWith('BULNES');
   if(bodega.includes('ROMERAL')) return sede.includes('ROMERAL');
   if(bodega==='ECOCORP') return sede==='ECOCORP' || sede.startsWith('ECOCORP');
@@ -3168,7 +3170,7 @@ function descargarPlanillaComprar(){
   const wb=XLSX.utils.book_new();
   Object.keys(S.stock).forEach(bodega=>{
     const items=S.stock[bodega]||[];
-    const workersBodega=S.workers.filter(w=>!w._esOtro && sedeEnBodega(w.sede, bodega));
+    const workersBodega=S.workers.filter(w=>!w._esOtro && sedeEnBodega(w.sede, bodega, w.bodegas));
     const header=['Artículo','Talla','Stock Actual','Stock Crítico','A Comprar'];
     const rows=items.map(it=>{
       const stockAct=it.stockActual??0;
@@ -3699,6 +3701,15 @@ function openWorkerModal(docId){
   document.getElementById('wCargo').value  = worker.cargo||'';
   document.getElementById('wSede').value   = worker.sede||'';
   document.getElementById('wDocId').value  = docId||'';
+  // Poblar checkboxes de bodegas (si no tiene array, derivar de sede)
+  const _wb = worker.bodegas && worker.bodegas.length>0
+    ? worker.bodegas
+    : (worker.sede ? [sedeEnBodega(worker.sede,'BULNES (1+3)')?'BULNES (1+3)':null,
+                      sedeEnBodega(worker.sede,'ROMERAL (Unificada)')?'ROMERAL (Unificada)':null,
+                      sedeEnBodega(worker.sede,'ECOCORP')?'ECOCORP':null].filter(Boolean) : []);
+  document.getElementById('wBodegaBULNES').checked  = _wb.includes('BULNES (1+3)');
+  document.getElementById('wBodegaROMERAL').checked = _wb.includes('ROMERAL (Unificada)');
+  document.getElementById('wBodegaECOCORP').checked = _wb.includes('ECOCORP');
 
   const activoWrap = document.getElementById('wActivoWrap');
   if(isEdit){
@@ -3764,8 +3775,14 @@ async function saveWorkerModal(){
   const activoFalseEl = document.getElementById('wActivoFalse');
   const activo = activoFalseEl ? !activoFalseEl.checked : true;
 
+  const bodegas=[];
+  if(document.getElementById('wBodegaBULNES')?.checked)  bodegas.push('BULNES (1+3)');
+  if(document.getElementById('wBodegaROMERAL')?.checked) bodegas.push('ROMERAL (Unificada)');
+  if(document.getElementById('wBodegaECOCORP')?.checked) bodegas.push('ECOCORP');
+
   if(!nombre){ showToast('El nombre es obligatorio','error'); return; }
   if(!sede)  { showToast('Selecciona una sede','error'); return; }
+  if(!bodegas.length){ showToast('Selecciona al menos una bodega habilitada','warn'); return; }
 
   // Leer tallas del contenedor
   const tallas = {};
@@ -3775,10 +3792,10 @@ async function saveWorkerModal(){
 
   try{
     if(docId){
-      await db.collection('workers').doc(docId).update({nombre,cargo,sede,tallas,activo});
+      await db.collection('workers').doc(docId).update({nombre,cargo,sede,bodegas,tallas,activo});
       showToast('Trabajador actualizado');
     } else {
-      await db.collection('workers').add({nombre,cargo,sede,tallas,activo:true});
+      await db.collection('workers').add({nombre,cargo,sede,bodegas,tallas,activo:true});
       showToast('Trabajador agregado');
     }
     closeWorkerModal();
@@ -3848,7 +3865,7 @@ async function toggleWorkerActivo(docId, currentlyActivo){
         <input id="wCargo" type="text" class="input-base" placeholder="Operario, Supervisor, Operador...">
       </div>
       <div>
-        <label class="label-sm">Sede (Bodega) *</label>
+        <label class="label-sm">Sede principal *</label>
         <select id="wSede" class="input-base">
           <option value="">Seleccionar...</option>
           <option value="BULNES 1">BULNES 1</option>
@@ -3856,6 +3873,21 @@ async function toggleWorkerActivo(docId, currentlyActivo){
           <option value="ROMERAL (Unificada)">ROMERAL (Unificada)</option>
           <option value="ECOCORP">ECOCORP</option>
         </select>
+      </div>
+      <div>
+        <label class="label-sm">Bodegas habilitadas</label>
+        <p class="text-xs text-gray-400 mb-2">Marca las bodegas desde donde se le puede entregar EPP.</p>
+        <div class="flex flex-wrap gap-3">
+          <label class="flex items-center gap-2 cursor-pointer text-sm">
+            <input type="checkbox" id="wBodegaBULNES" class="accent-vc-700 w-4 h-4"> BULNES (1+3)
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer text-sm">
+            <input type="checkbox" id="wBodegaROMERAL" class="accent-vc-700 w-4 h-4"> ROMERAL (Unificada)
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer text-sm">
+            <input type="checkbox" id="wBodegaECOCORP" class="accent-vc-700 w-4 h-4"> ECOCORP
+          </label>
+        </div>
       </div>
       <div id="wActivoWrap" class="hidden">
         <label class="label-sm">Estado</label>
