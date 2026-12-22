@@ -682,6 +682,8 @@
               <label class="label-sm">Motivo / Recambio</label>
               <select id="entRecambio" class="input-base">
                 <option value="Primera entrega">Primera entrega</option>
+                <option value="Falla del EPP">Falla del EPP</option>
+                <option value="Recambio por vida útil">Recambio por vida útil</option>
                 <option value="EPP roto">EPP roto</option>
                 <option value="EPP gastado">EPP gastado</option>
                 <option value="EPP extraviado">EPP extraviado</option>
@@ -1374,6 +1376,7 @@ function _initAllComboboxes(){
 // CARGAR APP
 // ══════════════════════════════════════════════════════
 function loadApp(){
+  cargarNombresUsuarios();
   // Header
   const nombre = S.userDoc.nombre || S.user.email;
   document.getElementById('userName').textContent = nombre;
@@ -2160,6 +2163,7 @@ async function _guardarEntrega(d, firma){
       tipo:'ENTREGA', item:d.nombre, talla:d.talla||'-', bodega:d.b,
       trabajador:d.w?d.w.nombre:'—', talla_trab:d.talla||'-',
       marca, recambio, cantidad:d.cantidad,
+      entregadoPor:S.userDoc?.nombre||S.user.email,
       fecha:firebase.firestore.FieldValue.serverTimestamp(),
       uid:S.user.uid, email:S.user.email
     };
@@ -2320,6 +2324,17 @@ async function registrarEntrega(){
 // ══════════════════════════════════════════════════════
 // ACTA DE ENTREGA
 // ══════════════════════════════════════════════════════
+// Nombres de usuarios, para identificar quién entregó en registros antiguos
+let _nombresUsuarios={};
+async function cargarNombresUsuarios(){
+  try {
+    const snap=await db.collection('users').get();
+    snap.forEach(doc=>{ _nombresUsuarios[doc.id]=doc.data().nombre||''; });
+  } catch(e){ console.warn('No se pudieron cargar los nombres de usuarios:', e.message); }
+}
+function quienEntrega(h){
+  return h.entregadoPor||_nombresUsuarios[h.uid]||h.email||'—';
+}
 function abrirModalActa(){
   const trabs=[...new Set(
     S.hist.filter(h=>h.tipo==='ENTREGA'&&h.trabajador&&h.trabajador!=='—').map(h=>h.trabajador)
@@ -2362,9 +2377,15 @@ function generarActa(){
       <td style="padding:7px 8px;font-size:11px;color:#555;text-align:center;">${h.recambio||'Primera entrega'}</td>
       <td style="padding:7px 8px;font-size:12px;text-align:center;font-weight:700;">${h.cantidad||0}</td>
       <td style="padding:7px 8px;font-size:11px;text-align:center;white-space:nowrap;">${ds}</td>
+      <td style="padding:7px 8px;font-size:11px;text-align:center;">${quienEntrega(h)}</td>
       <td style="padding:4px 8px;text-align:center;min-width:130px;height:58px;">${firmaHtml}</td>
     </tr>`;
   }).join('');
+
+  // Si todas las entregas las hizo la misma persona, su nombre va en el pie
+  const entregadores=[...new Set(entregas.map(quienEntrega))];
+  const pieEntrega=entregadores.length===1&&entregadores[0]!=='—'
+    ?entregadores[0]:'Encargado de Bodega / Prevencionista';
 
   const html=`<!DOCTYPE html><html lang="es"><head>
 <meta charset="UTF-8">
@@ -2393,7 +2414,7 @@ tr:nth-child(even){background:#f9faf9}
 .pie-nombre{font-size:11px;font-weight:bold}
 .nota{margin-top:20px;border-top:1px solid #e5e7eb;padding-top:10px;font-size:9.5px;color:#6b7280;line-height:1.5}
 .btn-print{display:block;margin:18px auto 0;padding:8px 28px;background:#166534;color:#fff;border:none;border-radius:6px;font-size:13px;cursor:pointer;font-weight:bold}
-@media print{@page{size:letter;margin:1.3cm}body{padding:0}.btn-print{display:none}}
+@media print{@page{size:letter landscape;margin:1.2cm}body{padding:0}.btn-print{display:none}}
 </style></head><body>
 <div class="top">
   <div class="logo">VERDE<span>CORP</span></div>
@@ -2411,9 +2432,10 @@ tr:nth-child(even){background:#f9faf9}
     <th style="text-align:left;min-width:160px">Tipo de EPP</th>
     <th>Marca / Modelo</th>
     <th>Talla / Característica</th>
-    <th>Recambio</th>
+    <th>Motivo de entrega</th>
     <th>Cantidad</th>
     <th>Fecha</th>
+    <th>Entregado por</th>
     <th style="min-width:130px">Firma del Trabajador</th>
   </tr></thead>
   <tbody>${filas}</tbody>
@@ -2422,7 +2444,7 @@ tr:nth-child(even){background:#f9faf9}
   <div class="pie-box">
     <p>Nombre y firma de quien entrega EPP</p>
     <div class="linea"></div>
-    <div class="pie-nombre">Encargado de Bodega / Prevencionista</div>
+    <div class="pie-nombre">${pieEntrega}</div>
   </div>
   <div class="pie-box">
     <p>Declaro haber recibido los artículos indicados</p>
@@ -2431,7 +2453,7 @@ tr:nth-child(even){background:#f9faf9}
   </div>
 </div>
 <div class="nota">
-  <b>Recambio:</b> EPP roto, gastado, extraviado, perdió forma, perdida de pieza, incompatibilidad, etc. No aplica para EPP desechables.&nbsp;&nbsp;
+  <b>Motivo de entrega:</b> primera entrega, falla, recambio por vida útil, EPP roto, gastado, extraviado, perdió forma, perdida de pieza, incompatibilidad, etc. No aplica para EPP desechables.&nbsp;&nbsp;
   <b>Cantidad:</b> Número de EPP entregados.&nbsp;&nbsp;
   Documento generado el ${hoy} — Sistema EPP Online Verdecorp.
 </div>
@@ -2500,10 +2522,13 @@ function generarActaEPP(){
       <td style="padding:7px 8px;font-size:11px;color:#555;text-align:center;">${i+1}</td>
       <td style="padding:7px 8px;font-size:12px;font-weight:600;">${h.trabajador||'—'}</td>
       <td style="padding:7px 8px;font-size:11px;color:#555;">${w?.cargo||h.cargo||'—'}</td>
+      <td style="padding:7px 8px;font-size:11px;color:#555;text-align:center;">${h.marca||'—'}</td>
       <td style="padding:7px 8px;font-size:12px;text-align:center;">${h.talla||'—'}</td>
+      <td style="padding:7px 8px;font-size:11px;color:#555;text-align:center;">${h.recambio||'Primera entrega'}</td>
       <td style="padding:7px 8px;font-size:12px;text-align:center;">${h.bodega||'—'}</td>
       <td style="padding:7px 8px;font-size:12px;text-align:center;font-weight:700;">${h.cantidad||0}</td>
       <td style="padding:7px 8px;font-size:11px;text-align:center;white-space:nowrap;">${ds}</td>
+      <td style="padding:7px 8px;font-size:11px;text-align:center;">${quienEntrega(h)}</td>
       <td style="padding:4px 8px;text-align:center;min-width:130px;height:58px;">${firmaHtml}</td>
     </tr>`;
   }).join('');
@@ -2549,10 +2574,13 @@ tr:nth-child(even){background:#f8fafc}
     <th style="min-width:30px">#</th>
     <th style="text-align:left;min-width:160px">Trabajador</th>
     <th style="text-align:left;min-width:120px">Cargo</th>
+    <th>Marca / Modelo</th>
     <th>Talla</th>
+    <th>Motivo de entrega</th>
     <th>Bodega</th>
     <th>Cant.</th>
     <th>Fecha</th>
+    <th>Entregado por</th>
     <th style="min-width:130px">Firma del Trabajador</th>
   </tr></thead>
   <tbody>${filas}</tbody>
